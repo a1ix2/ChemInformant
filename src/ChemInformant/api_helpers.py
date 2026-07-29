@@ -20,6 +20,7 @@ import requests_cache
 # --- Module Constants ---
 PUBCHEM_API_BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/pug"
 PUG_VIEW_BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data"
+PUBCHEM_AUTOCOMPLETE_BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/autocomplete"
 REQUEST_TIMEOUT = 15
 
 MAX_RETRIES, INITIAL_BACKOFF, MAX_BACKOFF = 5, 1, 16
@@ -470,3 +471,45 @@ def get_synonyms_for_cid(cid: int) -> list[str]:
             synonyms = info_list[0]["Synonym"]
             return synonyms if isinstance(synonyms, list) else []
     return []
+
+
+def autocomplete_compound_name(term: str, limit: int = 1) -> list[str] | None:
+    """
+    Fetches autocomplete suggestions for a chemical name from PubChem.
+
+    This function queries PubChem's autocomplete service to find the closest
+    matching compound name(s) for a partial or non-standard query string.
+
+    Args:
+        term: The partial or approximate chemical name to search for.
+        limit: Maximum number of suggestions to return. Defaults to 1 
+               to facilitate unambiguous resolution.
+
+    Returns:
+        A list of suggested compound names, or ``None`` if no suggestions 
+        are found or the request fails.
+
+    Examples:
+        >>> autocomplete_compound_name("2-Methyl-acrylic acid allyl ester")
+        ['2-METHYL-ACRYLIC ACID BIPHENYL-4-YL ESTER']
+        >>> autocomplete_compound_name("2-Methyl-acrylic", limit=4)
+        ['2-METHYL-ACRYLIC ACID BIPHENYL-4-YL ESTER',
+         '3-(4-Fluoro-phenyl)-2-methyl-acrylic acid',
+         '3-Cyano-2-methyl-acrylic acid ethyl ester',
+         '2-Methyl-acrylic acid methyl ester']
+
+    Note:
+        While autocomplete can add robustness to real-world pipelines, it can also
+        decrease accurracy, e.g. 
+        - 'foobar' autocompletes to 'EntroBar', a synonym of 'barium(2+) sulfate',
+        - 'the quick brown fox' autocompletes to 'Bismarck Brown Base NS', a dye compound,
+        - 'tell me a joke' autocompletes to '2-Phenyl-5-(phenylethynyl)tellurophene',
+          an organotellurium compound.
+    """
+    url = f"{PUBCHEM_AUTOCOMPLETE_BASE}/compound/{quote(term)}/json?limit={limit}"
+    data = _fetch_with_ratelimit_and_retry(url)
+    
+    if isinstance(data, dict):
+        terms = data.get("dictionary_terms", {}).get("compound", [])
+        return terms if isinstance(terms, list) else None
+    return None

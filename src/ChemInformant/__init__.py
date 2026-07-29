@@ -34,7 +34,7 @@ __version__ = "2.5.0"
 from . import api_helpers
 
 # Cache setup
-from .api_helpers import setup_cache
+from .api_helpers import setup_cache, autocomplete_compound_name
 
 # Re-export high-level API
 from .cheminfo_api import (
@@ -111,6 +111,7 @@ __all__ = [
     # Utilities
     "draw_compound",
     "setup_cache",
+    "autocomplete_compound_name",
     # Objects and Exceptions
     "api_helpers",
     "Compound",

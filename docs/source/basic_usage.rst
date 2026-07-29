@@ -154,3 +154,35 @@ When executed, an image window containing the chemical structure of Vanillin wil
    :alt: Chemical structure diagram of Vanillin
    :align: center
    :width: 500px
+
+--------------------------------
+Robust Name Resolution (Optional)
+--------------------------------
+
+When working with real-world datasets, chemical names may be truncated, misspelled, or use non-standard formatting. ChemInformant can optionally fall back to PubChem's autocomplete service to resolve ambiguous or incomplete names:
+
+.. code-block:: python
+
+    # Fuzzy resolution for slightly mismatched names
+    df = ci.get_properties(
+        ["2-Methyl-acrylic acid allyl ester", "aspirin"],
+        properties=["molecular_weight", "iupac_name"],
+        try_autocomplete=True  # Opt-in fuzzy matching
+    )
+    print(df[["input_identifier", "status", "iupac_name"]])
+
+Output:
+
+.. codeblock:: text
+                       input_identifier status                              iupac_name
+   0  2-Methyl-acrylic acid allyl ester     OK  (4-phenylphenyl) 2-methylprop-2-enoate
+   1                            aspirin     OK                 2-acetyloxybenzoic acid
+
+.. note::
+   While autocomplete can add robustness to a pipeline, it can also decrease its accurracy, e.g.
+   - 'foobar' autocompletes to 'EntroBar', one of the many synonyms for barium sulfate
+   - 'the quick brown fox' autocompletes to 'Bismarck Brown Base NS', a dye compound
+   - 'tell me a joke' autocompletes to '2-Phenyl-5-(phenylethynyl)tellurophene', an organotellurium compound
+
+.. note::
+   ``try_autocomplete=True`` is disabled by default to preserve strict matching behavior and avoid unexpected network calls. It only activates when a direct name lookup returns no results.

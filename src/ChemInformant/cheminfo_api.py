@@ -30,31 +30,44 @@ def _looks_like_smiles(s: str) -> bool:
     return bool(_SMILES_TOKENS.search(s))
 
 
-def _resolve_to_single_cid(identifier: str | int) -> int:
-    # This function remains robust as is.
+def _resolve_to_single_cid(identifier: str | int, *, try_autocomplete: bool = False) -> int:    # This function remains robust as is.
     if isinstance(identifier, int):
         if identifier > 0:
             return identifier
         raise ValueError(f"Invalid CID: {identifier}")
-    if isinstance(identifier, str) and identifier.isdigit():
-        cid = int(identifier)
-        if cid > 0:
-            return cid
-        raise ValueError(f"Invalid CID: {identifier}")
+        
     if isinstance(identifier, str):
+        if identifier.isdigit():
+            cid = int(identifier)
+            if cid > 0:
+                return cid
+            raise ValueError(f"Invalid CID: {identifier}")
+            
+        # 1. Try direct name lookup
         cids = api_helpers.get_cids_by_name(identifier)
         if cids:
             if len(cids) == 1:
                 return cids[0]
             raise AmbiguousIdentifierError(identifier, cids)
-    if isinstance(identifier, str) and _looks_like_smiles(identifier):
-        cids = api_helpers.get_cids_by_smiles(identifier)
-        if cids:
-            if len(cids) == 1:
-                return cids[0]
-            raise AmbiguousIdentifierError(identifier, cids)
+            
+        # 2. If direct lookup failed, try autocomplete if enabled
+        if try_autocomplete:
+            autocomplete_results = api_helpers.autocomplete_compound_name(identifier, limit=1)
+            if autocomplete_results and len(autocomplete_results) == 1:
+                candidate_name = autocomplete_results[0]
+                cids = api_helpers.get_cids_by_name(candidate_name)
+                if cids and len(cids) == 1:
+                    return cids[0]
+                    
+        # 3. Try SMILES if it looks like one (runs AFTER autocomplete to avoid false positives)
+        if _looks_like_smiles(identifier):
+            cids = api_helpers.get_cids_by_smiles(identifier)
+            if cids:
+                if len(cids) == 1:
+                    return cids[0]
+                raise AmbiguousIdentifierError(identifier, cids)
+                
     raise NotFoundError(identifier)
-
 
 def get_properties(
     identifiers: int | str | Sequence[int | str],
@@ -62,6 +75,7 @@ def get_properties(
     *,
     include_3d: bool = False,
     all_properties: bool = False,
+    try_autocomplete: bool = False,
 ) -> pd.DataFrame:
     """
     Retrieve chemical properties for one or more compounds from PubChem.
@@ -87,6 +101,9 @@ def get_properties(
 
         all_properties: If True, retrieves all ~40 available properties from PubChem.
             Mutually exclusive with properties and include_3d parameters.
+
+        try_autocomplete: If True, fall back to PubChem's autocomplete service to 
+            resolve ambiguous or incomplete names.
 
     Returns:
         pd.DataFrame: Results with columns:
@@ -191,7 +208,7 @@ def get_properties(
     meta: dict[Any, dict[str, Any]] = {}
     for ident in identifiers_list:
         try:
-            cid = _resolve_to_single_cid(ident)
+            cid = _resolve_to_single_cid(ident, try_autocomplete=try_autocomplete)
             meta[ident] = {"status": "OK", "cid": str(cid)}
         except Exception as exc:
             meta[ident] = {"status": type(exc).__name__, "cid": pd.NA}
@@ -807,7 +824,7 @@ def get_inchi_key(id_: str | int) -> str | None:
     return str(result) if result is not None else None
 
 
-def get_compound(identifier: str | int) -> Compound:
+def get_compound(identifier: str | int, *, try_autocomplete: bool = False) -> Compound:
     """
     Retrieve a validated :class:`Compound` object for a single identifier.
 
@@ -818,6 +835,9 @@ def get_compound(identifier: str | int) -> Compound:
 
     Args:
         identifier: Chemical identifier (name, CID, or SMILES)
+
+        try_autocomplete: If True, fall back to PubChem's autocomplete service to 
+            resolve ambiguous or incomplete names.
 
     Returns:
         A :class:`Compound` object. Attributes use snake_case
@@ -838,7 +858,7 @@ def get_compound(identifier: str | int) -> Compound:
     """
     # Resolve up-front so typed exceptions (NotFoundError / AmbiguousIdentifierError)
     # bubble up instead of being flattened into the DataFrame's `status` string.
-    cid = _resolve_to_single_cid(identifier)
+    cid = _resolve_to_single_cid(identifier, try_autocomplete=try_autocomplete)
     df = get_properties([cid], all_properties=True)
     if df.empty or df["status"].iat[0] != "OK":
         raise RuntimeError(f"Failed to fetch compound for {identifier!r}")
@@ -850,12 +870,15 @@ def get_compound(identifier: str | int) -> Compound:
     return Compound(**row)
 
 
-def get_compounds(identifiers: Iterable[str | int]) -> list[Compound]:
+def get_compounds(identifiers: Iterable[str | int], *, try_autocomplete: bool = False) -> list[Compound]:
     """
     Retrieve a list of :class:`Compound` objects, one per identifier.
 
     Args:
         identifiers: Iterable of chemical identifiers (names, CIDs, or SMILES).
+
+        try_autocomplete: If True, fall back to PubChem's autocomplete service to 
+            resolve ambiguous or incomplete names.
 
     Returns:
         A list of :class:`Compound` objects in input order.
@@ -877,10 +900,10 @@ def get_compounds(identifiers: Iterable[str | int]) -> list[Compound]:
         which returns a DataFrame with per-row ``status`` information instead
         of raising on the first failure.
     """
-    return [get_compound(x) for x in identifiers]
+    return [get_compound(x, try_autocomplete=try_autocomplete) for x in identifiers]
 
 
-def draw_compound(identifier: str | int) -> None:
+def draw_compound(identifier: str | int, *, try_autocomplete: bool = False) -> None:
     """
     Draw the 2D chemical structure of a compound.
 
@@ -889,6 +912,9 @@ def draw_compound(identifier: str | int) -> None:
 
     Args:
         identifier: A compound identifier (name, CID, or SMILES).
+
+        try_autocomplete: If True, fall back to PubChem's autocomplete service to 
+            resolve ambiguous or incomplete names.
 
     Raises:
         NotFoundError: If the identifier cannot be resolved to a valid compound.
@@ -911,7 +937,7 @@ def draw_compound(identifier: str | int) -> None:
         ) from e
 
     # Resolve identifier to CID (may raise NotFoundError / AmbiguousIdentifierError).
-    cid = _resolve_to_single_cid(identifier)
+    cid = _resolve_to_single_cid(identifier, try_autocomplete=try_autocomplete)
 
     # Best-effort title lookup; never let it mask the real drawing error.
     try:
